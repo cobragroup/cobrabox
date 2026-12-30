@@ -172,3 +172,48 @@ def test_pipeline_call_syntax() -> None:
     result_call = pipeline(data)
     result_apply = pipeline.apply(data)
     np.testing.assert_allclose(result_call.to_numpy(), result_apply.to_numpy())
+
+
+# ---------------------------------------------------------------------------
+# Chord inside a longer pipeline
+# ---------------------------------------------------------------------------
+
+
+def _chord() -> cb.Chord:
+    return cb.SlidingWindow(window_size=10, step_size=5) | cb.LineLength() | cb.MeanAggregate()
+
+
+def test_chord_after_feature_records_upstream_history_once() -> None:
+    result = (cb.NotchFilter(freq=20.0) | _chord()).apply(_make_data(n_time=100))
+    assert result.history == [
+        "NotchFilter",
+        "SlidingWindow",
+        "LineLength",
+        "MeanAggregate",
+        "Chord",
+    ]
+
+
+@pytest.mark.parametrize(
+    "upstream",
+    [cb.NotchFilter(freq=20.0), cb.NotchFilter(freq=20.0) | cb.NotchFilter(freq=30.0)],
+    ids=["feature", "pipeline"],
+)
+def test_flat_pipe_through_splitter(upstream: BaseFeature | Pipeline) -> None:
+    """``feature | splitter | ...`` equals ``feature | (splitter | ...)``."""
+    data = _make_data(n_time=100)
+    flat = (
+        upstream
+        | cb.SlidingWindow(window_size=10, step_size=5)
+        | cb.LineLength()
+        | cb.MeanAggregate()
+    )
+    nested = upstream | _chord()
+    assert isinstance(flat, Pipeline)
+    assert flat.to_dict() == nested.to_dict()
+    np.testing.assert_array_equal(flat.apply(data).numpy, nested.apply(data).numpy)
+
+
+def test_feature_pipe_splitter_directly_to_aggregator_raises() -> None:
+    with pytest.raises(TypeError, match="at least one pipeline step"):
+        cb.NotchFilter(freq=20.0) | cb.SlidingWindow(10, 5) | cb.MeanAggregate()

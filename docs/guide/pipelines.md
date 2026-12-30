@@ -107,6 +107,8 @@ The `|` operator builds the chord automatically:
 | `_ChordBuilder`   | `BaseFeature`       | `_ChordBuilder` (extended pipeline) |
 | `_ChordBuilder`   | `AggregatorFeature` | `Chord`                             |
 
+Features can also come before the splitter: `NotchFilter(...) | SlidingWindow(...) | LineLength() | MeanAggregate()` builds a `Pipeline` of the filter followed by the chord.
+
 A `Chord` is itself a `BaseFeature`, so it composes freely with `|`:
 
 ```python

@@ -14,6 +14,12 @@ from .data import Data, SignalData, has_placeholder_time
 DataT = TypeVar("DataT", bound=Data)
 
 
+_NO_PIPELINE_STEP = (
+    "Cannot pipe a SplitterFeature directly into an AggregatorFeature — "
+    "add at least one pipeline step in between."
+)
+
+
 @functools.cache
 def _requires_real_time(feature_cls: type) -> bool:
     """True if ``feature_cls`` is declared ``BaseFeature[SignalData]`` (or a SignalData subclass).
@@ -49,8 +55,18 @@ class BaseFeature(ABC, Generic[DataT]):
     """Output container type. None means same as input, Data means plain Data,
     SignalData means SignalData with time dimension."""
 
-    def __or__(self, other: BaseFeature[Any]) -> Pipeline[DataT]:
+    @overload
+    def __or__(self, other: SplitterFeature[Any]) -> _ChordBuilder[DataT]: ...
+
+    @overload
+    def __or__(self, other: BaseFeature[Any]) -> Pipeline[DataT]: ...
+
+    def __or__(
+        self, other: BaseFeature[Any] | SplitterFeature[Any]
+    ) -> Pipeline[DataT] | _ChordBuilder[DataT]:
         """Enable pipe syntax: Feature1() | Feature2()"""
+        if isinstance(other, SplitterFeature):
+            return _ChordBuilder(split=other, upstream=(self,))
         return Pipeline(self, other)
 
     @abstractmethod
@@ -157,10 +173,7 @@ class SplitterFeature(ABC, Generic[DataT]):
     def __or__(self, other: BaseFeature[Any]) -> _ChordBuilder[DataT]:
         """Start building a Chord: SplitterFeature | pipeline_step | AggregatorFeature."""
         if isinstance(other, AggregatorFeature):
-            raise TypeError(
-                "Cannot pipe a SplitterFeature directly into an AggregatorFeature — "
-                "add at least one pipeline step in between."
-            )
+            raise TypeError(_NO_PIPELINE_STEP)
         return _ChordBuilder(split=self, pipeline=other)
 
 
@@ -191,31 +204,43 @@ class _ChordBuilder(Generic[DataT]):
 
         SlidingWindow(10, 5) | LineLength() | BandpassFilter(bands="eeg") | MeanAggregate()
         #                                                        ↑ finalises here
+
+    Features piped in before the splitter are kept as ``upstream``; finalising then
+    gives a Pipeline of those features followed by the Chord.
     """
 
     def __init__(
-        self, split: SplitterFeature[DataT], pipeline: BaseFeature[Any] | Pipeline[Any]
+        self,
+        split: SplitterFeature[Any],
+        pipeline: BaseFeature[Any] | Pipeline[Any] | None = None,
+        upstream: tuple[BaseFeature[Any], ...] = (),
     ) -> None:
         self.split = split
         self.pipeline = pipeline
+        self.upstream = upstream
 
     @overload
-    def __or__(self, other: AggregatorFeature) -> Chord[DataT]: ...
+    def __or__(self, other: AggregatorFeature) -> Chord[DataT] | Pipeline[DataT]: ...
 
     @overload
     def __or__(self, other: BaseFeature[Any]) -> _ChordBuilder[DataT]: ...
 
     def __or__(
         self, other: BaseFeature[Any] | AggregatorFeature
-    ) -> _ChordBuilder[DataT] | Chord[DataT]:
+    ) -> _ChordBuilder[DataT] | Chord[DataT] | Pipeline[DataT]:
         if isinstance(other, AggregatorFeature):
-            return Chord(split=self.split, pipeline=self.pipeline, aggregate=other)
+            if self.pipeline is None:
+                raise TypeError(_NO_PIPELINE_STEP)
+            chord = Chord(split=self.split, pipeline=self.pipeline, aggregate=other)
+            return Pipeline(*self.upstream, chord) if self.upstream else chord
         # Extend the inner pipeline
-        if isinstance(self.pipeline, Pipeline):
-            new_pipeline = self.pipeline | other
+        if self.pipeline is None:
+            new_pipeline = other
+        elif isinstance(self.pipeline, Pipeline):
+            new_pipeline = Pipeline(*self.pipeline.features, other)
         else:
             new_pipeline = Pipeline(self.pipeline, other)
-        return _ChordBuilder(split=self.split, pipeline=new_pipeline)
+        return _ChordBuilder(split=self.split, pipeline=new_pipeline, upstream=self.upstream)
 
     def apply(self, data: DataT) -> Data:
         # TODO: rewrite to more helpful and use-friendly errors, users might be stupid
@@ -267,8 +292,18 @@ class Pipeline(list[BaseFeature[DataT]], Generic[DataT]):
         super().__init__(features)
         self.features = features
 
-    def __or__(self, other: BaseFeature[Any]) -> Pipeline[DataT]:
+    @overload
+    def __or__(self, other: SplitterFeature[Any]) -> _ChordBuilder[DataT]: ...
+
+    @overload
+    def __or__(self, other: BaseFeature[Any]) -> Pipeline[DataT]: ...
+
+    def __or__(
+        self, other: BaseFeature[Any] | SplitterFeature[Any]
+    ) -> Pipeline[DataT] | _ChordBuilder[DataT]:
         """Enable chaining: pipeline | AnotherFeature()"""
+        if isinstance(other, SplitterFeature):
+            return _ChordBuilder(split=other, upstream=self.features)
         return Pipeline(*self.features, other)
 
     def apply(self, data: DataT) -> Data:

@@ -619,8 +619,12 @@ class Data:
                 returned = getattr(new_data, field)
                 merged_metadata[field] = returned if returned is not None else getattr(self, field)
 
-            # Merge history: combine both histories, then append operation name
-            merged_history = list(self.history) + list(new_data.history)
+            # Merge history: combine both histories, then append operation name.
+            # A Data derived from self (e.g. by an aggregator) already starts with
+            # self's history, so prepending it again would duplicate it.
+            merged_history = list(new_data.history)
+            if merged_history[: len(self.history)] != self.history:
+                merged_history = list(self.history) + merged_history
             if operation_name:
                 merged_history.append(operation_name)
 
