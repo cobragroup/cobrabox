@@ -56,7 +56,7 @@ def _sampen_count_jit(ts: np.ndarray, m: int, r: float) -> tuple[int, int]:
                         mm1 += 1
         mm_arr[i] = mm
         mm1_arr[i] = mm1
-    return mm_arr.sum(), mm1_arr.sum()
+    return mm_arr.sum(), mm1_arr.sum()  # ty: ignore[invalid-explicit-return]
 
 
 @dataclass

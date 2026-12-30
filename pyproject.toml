@@ -2,7 +2,7 @@
 
 [project]
 name = "cobrabox"
-version = "0.4.5"
+version = "0.4.6"
 description = "A python toolbox for the analysis of brain signals featuring (i)EEG and epilepsy."
 readme = "README.md"
 license= "MIT"
@@ -117,6 +117,10 @@ exclude_lines = [
 
 [tool.ty.environment]
 python-version = "3.14"
+
+[tool.ty.rules]
+# Features narrow `output_type` from `type[Data] | None`; it is never reassigned.
+incompatible-mutable-override = "ignore"
 
 [tool.ty.src]
 exclude = [
