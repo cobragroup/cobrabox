@@ -54,7 +54,8 @@ def function_name(cls: type) -> str:
 
 def public_fields(cls: type) -> list[dataclasses.Field]:
     """Dataclass fields that are real constructor parameters."""
-    return [f for f in dataclasses.fields(cls) if f.init and not f.name.startswith("_")]
+    fields = dataclasses.fields(cls)  # ty: ignore[invalid-argument-type]
+    return [f for f in fields if f.init and not f.name.startswith("_")]
 
 
 def has_functional_form(cls: type) -> bool:
